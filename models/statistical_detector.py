@@ -1,6 +1,11 @@
 import numpy as np
 from typing import Dict
-from sklearn.ensemble import IsolationForest
+try:
+    from sklearn.ensemble import IsolationForest
+    SKLEARN_AVAILABLE = True
+except ImportError:
+    SKLEARN_AVAILABLE = False
+
 from features.redis_client import RedisFeatureStore
 import config
 
@@ -10,13 +15,16 @@ class StatisticalDetector:
         self.ewma_alpha = config.EWMA_ALPHA
         self.ewma_threshold = config.EWMA_THRESHOLD
 
-        self.isolation_forest = IsolationForest(
-            n_estimators=100,
-            max_samples=256,
-            contamination=config.ISOLATION_FOREST_CONTAMINATION,
-            random_state=42,
-            n_jobs=-1
-        )
+        if SKLEARN_AVAILABLE:
+            self.isolation_forest = IsolationForest(
+                n_estimators=100,
+                max_samples=256,
+                contamination=config.ISOLATION_FOREST_CONTAMINATION,
+                random_state=42,
+                n_jobs=-1
+            )
+        else:
+            self.isolation_forest = None
         self.isolation_forest_trained = False
 
     def detect(self, user_id: str, feature_array: np.ndarray, features_dict: Dict) -> Dict:
@@ -59,6 +67,8 @@ class StatisticalDetector:
             return 0.0
 
     def _detect_isolation_forest_anomaly(self, features: np.ndarray) -> float:
+        if not SKLEARN_AVAILABLE or self.isolation_forest is None:
+            return 0.0
         try:
             prediction = self.isolation_forest.predict([features])[0]
             anomaly_score_raw = self.isolation_forest.score_samples([features])[0]
