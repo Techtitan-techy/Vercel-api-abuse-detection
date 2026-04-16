@@ -5,9 +5,6 @@ pydantic
 numpy
 scikit-learn
 xgboost
-scipy
-pandas
-imbalanced-learn
 python-multipart
 aiofiles
 fakeredis

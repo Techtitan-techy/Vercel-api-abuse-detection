@@ -147,8 +147,9 @@ class FeatureExtractor:
             hist, _ = np.histogram(intervals, bins=bins)
             if hist.sum() > 0:
                 probs = hist / hist.sum()
-                from scipy.stats import entropy
-                f["timing_entropy"] = entropy(probs + 1e-10, base=2)
+                # Custom Shannon entropy to avoid scipy dependency
+                probs = probs[probs > 0]
+                f["timing_entropy"] = -np.sum(probs * np.log2(probs))
             else:
                 f["timing_entropy"] = 0.0
         else:
