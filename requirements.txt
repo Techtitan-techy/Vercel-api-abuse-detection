@@ -1,0 +1,14 @@
+fastapi
+requests
+redis
+pydantic
+numpy
+scikit-learn
+xgboost
+torch --index-url https://download.pytorch.org/whl/cpu
+scipy
+pandas
+imbalanced-learn
+python-multipart
+aiofiles
+fakeredis
