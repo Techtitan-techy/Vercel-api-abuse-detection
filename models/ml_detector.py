@@ -1,6 +1,14 @@
 import numpy as np
-import torch
-import torch.nn as nn
+try:
+    import torch
+    import torch.nn as nn
+    TORCH_AVAILABLE = True
+except ImportError:
+    TORCH_AVAILABLE = False
+    # Define a dummy nn.Module for class inheritance if torch isn't present
+    class nn:
+        class Module: pass
+
 from typing import Dict, Optional
 import config
 import os
@@ -77,7 +85,7 @@ class LSTMDetector(nn.Module):
         return self.sigmoid(logits)
 
     def predict_proba(self, sequence_features: np.ndarray) -> float:
-        if not self.trained:
+        if not TORCH_AVAILABLE or not self.trained:
             return 0.5
         x = torch.tensor(sequence_features, dtype=torch.float32).unsqueeze(0)
         self.eval()
@@ -130,7 +138,7 @@ class AutoencoderDetector(nn.Module):
         return decoded
 
     def predict_proba(self, features: np.ndarray) -> float:
-        if not self.trained:
+        if not TORCH_AVAILABLE or not self.trained:
             return 0.5
         x = torch.tensor(features, dtype=torch.float32).unsqueeze(0)
         self.eval()
@@ -173,23 +181,35 @@ class MLEnsembleDetector:
     def detect(self, features: np.ndarray, sequence_features: np.ndarray) -> Dict:
         scores = {
             'xgboost': self.xgboost.predict_proba(features),
-            'lstm': self.lstm.predict_proba(sequence_features),
-            'autoencoder': self.autoencoder.predict_proba(features),
         }
+        
+        if TORCH_AVAILABLE:
+            scores['lstm'] = self.lstm.predict_proba(sequence_features)
+            scores['autoencoder'] = self.autoencoder.predict_proba(features)
+        else:
+            # Fallback scores when torch models are unavailable
+            scores['lstm'] = 0.5
+            scores['autoencoder'] = 0.5
 
-        ensemble_score = sum(scores[k] * self.weights[k] for k in scores)
+        if TORCH_AVAILABLE:
+            ensemble_score = sum(scores[k] * self.weights[k] for k in scores)
+        else:
+            # If only XGBoost is available, give it full weight or adjust logic
+            ensemble_score = scores['xgboost']
 
         # Consensus Refinement: If multiple models agree strongly, boost confidence.
-        # If they disagree, penalize (to reduce FPs).
-        high_confidence_count = sum(1 for score in scores.values() if score > 0.75)
-        very_low_confidence_count = sum(1 for score in scores.values() if score < 0.20)
+        if TORCH_AVAILABLE:
+            high_confidence_count = sum(1 for score in scores.values() if score > 0.75)
+            very_low_confidence_count = sum(1 for score in scores.values() if score < 0.20)
 
-        if high_confidence_count >= 2:
-            ensemble_score = min(ensemble_score * 1.2, 1.0)
-            consensus = True
-        elif very_low_confidence_count >= 2:
-            ensemble_score = ensemble_score * 0.8
-            consensus = False
+            if high_confidence_count >= 2:
+                ensemble_score = min(ensemble_score * 1.2, 1.0)
+                consensus = True
+            elif very_low_confidence_count >= 2:
+                ensemble_score = ensemble_score * 0.8
+                consensus = False
+            else:
+                consensus = False
         else:
             consensus = False
 
@@ -208,8 +228,9 @@ class MLEnsembleDetector:
         print("Training ML Ensemble")
         print("=" * 60)
         self.xgboost.train(X_train, y_train)
-        self.lstm.train_model(X_seq_train, y_train, epochs=15)
-        self.autoencoder.train_model(X_normal, epochs=30)
+        if TORCH_AVAILABLE:
+            self.lstm.train_model(X_seq_train, y_train, epochs=15)
+            self.autoencoder.train_model(X_normal, epochs=30)
         print("=" * 60)
         print("Ensemble training complete")
         print("=" * 60)
@@ -224,14 +245,21 @@ class MLEnsembleDetector:
     def load_models(self):
         try:
             self.xgboost.load(config.XGBOOST_MODEL_PATH)
-            self.lstm.load_state_dict(torch.load(config.LSTM_MODEL_PATH, weights_only=True))
-            self.lstm.trained = True
-            self.autoencoder.load_state_dict(torch.load(config.AUTOENCODER_MODEL_PATH, weights_only=True))
-            self.autoencoder.trained = True
+            if TORCH_AVAILABLE:
+                if os.path.exists(config.LSTM_MODEL_PATH):
+                    self.lstm.load_state_dict(torch.load(config.LSTM_MODEL_PATH, weights_only=True))
+                    self.lstm.trained = True
+                if os.path.exists(config.AUTOENCODER_MODEL_PATH):
+                    self.autoencoder.load_state_dict(torch.load(config.AUTOENCODER_MODEL_PATH, weights_only=True))
+                    self.autoencoder.trained = True
             print("Models loaded successfully")
         except Exception as e:
             print(f"Error loading models: {e}")
-            raise e
+            # Don't re-raise on Vercel if it's just torch missing
+            if not TORCH_AVAILABLE:
+                print("Running in XGBoost-only mode due to missing torch")
+            else:
+                raise e
 
     def get_statistics(self) -> Dict:
         return {
