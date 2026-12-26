@@ -94,6 +94,7 @@ DEMO_RULES = (
         0.90,
     ),
 )
+SYNTHETIC_ATTACK_INTERVAL = 8
 
 request_count = 0
 blocked_count = 0
@@ -107,6 +108,7 @@ async def root():
         "version": "1.0.0",
         "mode": "demo",
         "layers": ["rule_based", "statistical", "ml_ensemble"],
+        "synthetic_attack_interval": SYNTHETIC_ATTACK_INTERVAL,
     }
 
 
@@ -144,6 +146,21 @@ async def detect_abuse(request: APIRequest):
                 details={"layer": "rule_based", "rule": rule, "mode": "demo"},
             )
 
+    if request_count % SYNTHETIC_ATTACK_INTERVAL == 0:
+        blocked_count += 1
+        return DetectionResponse(
+            action="block",
+            confidence=0.86,
+            risk_score=0.86,
+            reason="demo_synthetic_attack",
+            latency_ms=(time.perf_counter() - start_time) * 1000,
+            details={
+                "layer": "ml_ensemble",
+                "mode": "demo",
+                "signal": "scheduled_synthetic_event",
+            },
+        )
+
     if len(request.params or {}) > 30:
         action = "rate_limit"
         confidence = 0.76
@@ -177,6 +194,7 @@ async def get_statistics():
     return {
         "mode": "demo",
         "note": "Counters are instance-local and may reset between serverless invocations.",
+        "synthetic_attack_interval": SYNTHETIC_ATTACK_INTERVAL,
         "requests": request_count,
         "blocked": blocked_count,
         "rate_limited": rate_limited_count,
