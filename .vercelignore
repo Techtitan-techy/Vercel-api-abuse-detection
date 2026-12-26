@@ -1,0 +1,10 @@
+**/__pycache__/
+*.py[cod]
+docs/
+scripts/
+images/
+dashboard/
+*.png
+evaluation_results*.json
+models/trained/*.pth
+models/trained/*.pkl

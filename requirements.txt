@@ -1,11 +1,6 @@
 fastapi
-requests
 redis
 pydantic>=2.0,<3.0
 numpy
-xgboost
-scikit-learn
-python-multipart
-aiofiles
+xgboost==2.1.4
 fakeredis
-uvicorn
