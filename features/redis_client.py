@@ -1,6 +1,7 @@
 import redis
 import json
 import numpy as np
+import os
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime
 import config
@@ -9,12 +10,26 @@ import config
 class RedisFeatureStore:
     def __init__(self):
         try:
-            self.client = redis.Redis(
-                host=config.REDIS_HOST,
-                port=config.REDIS_PORT,
-                db=config.REDIS_DB,
-                decode_responses=True
-            )
+            redis_url = os.getenv("REDIS_URL")
+            if not redis_url and config.REDIS_HOST in {"localhost", "127.0.0.1"}:
+                import fakeredis
+                self.client = fakeredis.FakeRedis(decode_responses=True)
+            elif redis_url:
+                self.client = redis.Redis.from_url(
+                    redis_url,
+                    decode_responses=True,
+                    socket_connect_timeout=2,
+                    socket_timeout=2,
+                )
+            else:
+                self.client = redis.Redis(
+                    host=config.REDIS_HOST,
+                    port=config.REDIS_PORT,
+                    db=config.REDIS_DB,
+                    decode_responses=True,
+                    socket_connect_timeout=2,
+                    socket_timeout=2,
+                )
             self.client.ping()
         except Exception as e:
             print(f"Warning: Could not connect to Redis ({e}). Using FakeRedis.")

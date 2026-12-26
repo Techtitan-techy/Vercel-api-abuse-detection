@@ -1,17 +1,36 @@
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, field_validator
 from typing import Dict, Optional
 import time
 import os
 import sys
 
-# Add the parent directory to sys.path so we can import our modules
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Resolve model and module paths before importing project modules.
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, BASE_DIR)
+os.environ.setdefault("XGBOOST_MODEL_PATH", os.path.join(BASE_DIR, "models", "trained", "xgboost_model.json"))
+os.environ.setdefault("LSTM_MODEL_PATH", os.path.join(BASE_DIR, "models", "trained", "lstm_model.pth"))
+os.environ.setdefault("AUTOENCODER_MODEL_PATH", os.path.join(BASE_DIR, "models", "trained", "autoencoder_model.pth"))
 
 from features import FeatureExtractor
 from models import RuleBasedDetector, StatisticalDetector, MLEnsembleDetector
 
-app = FastAPI(title="API Abuse Detection System", version="1.0.0")
+IS_PRODUCTION = os.getenv("VERCEL", "0") == "1" or os.getenv("ENVIRONMENT", "").lower() == "production"
+app = FastAPI(
+    title="API Abuse Detection System",
+    version="1.0.0",
+    docs_url=None if IS_PRODUCTION else "/docs",
+    redoc_url=None if IS_PRODUCTION else "/redoc",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()] if IS_PRODUCTION else ["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
 
 # Initialize detectors
 feature_extractor = FeatureExtractor()
@@ -19,29 +38,43 @@ rule_detector = RuleBasedDetector()
 statistical_detector = StatisticalDetector()
 ml_detector = MLEnsembleDetector()
 
-# Set base path for models
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-os.environ["XGBOOST_MODEL_PATH"] = os.path.join(BASE_DIR, "models", "trained", "xgboost_model.json")
-os.environ["LSTM_MODEL_PATH"] = os.path.join(BASE_DIR, "models", "trained", "lstm_model.pth")
-os.environ["AUTOENCODER_MODEL_PATH"] = os.path.join(BASE_DIR, "models", "trained", "autoencoder_model.pth")
-
 try:
     ml_detector.load_models()
-    print("✓ Pre-trained models loaded")
+    print("Pre-trained models loaded")
 except Exception as e:
-    print(f"⚠ Model loading issue: {e}")
+    print(f"Model loading issue: {type(e).__name__}")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if IS_PRODUCTION:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
 
 class APIRequest(BaseModel):
-    user_id: str
-    ip: str
-    endpoint: str
-    method: str = "GET"
-    status_code: int = 200
-    user_agent: str = ""
+    user_id: str = Field(..., min_length=1, max_length=128)
+    ip: str = Field(..., min_length=3, max_length=45)
+    endpoint: str = Field(..., min_length=1, max_length=512)
+    method: str = Field(default="GET", min_length=1, max_length=16)
+    status_code: int = Field(default=200, ge=100, le=599)
+    user_agent: str = Field(default="", max_length=512)
     params: Optional[Dict] = None
-    body: Optional[str] = ""
+    body: Optional[str] = Field(default="", max_length=8192)
     geolocation: Optional[Dict] = None
     timestamp: Optional[float] = None
+
+    @field_validator("method")
+    @classmethod
+    def normalize_method(cls, value):
+        normalized = value.upper()
+        if normalized not in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}:
+            raise ValueError("Unsupported HTTP method")
+        return normalized
 
 class DetectionResponse(BaseModel):
     action: str
@@ -58,6 +91,14 @@ async def root():
         "status": "running",
         "version": "1.0.0",
         "layers": ["rule_based", "statistical", "ml_ensemble"]
+    }
+
+@app.get("/api/health")
+async def health():
+    return {
+        "status": "healthy",
+        "service": "api-abuse-detection",
+        "version": "1.0.0",
     }
 
 @app.post("/api/detect", response_model=DetectionResponse)
@@ -133,17 +174,9 @@ async def detect_abuse(request: APIRequest):
                 'consensus': ml_result['consensus']
             }
         )
-    except Exception as e:
-        import traceback
-        print(traceback.format_exc())
-        return DetectionResponse(
-            action="allow",
-            confidence=0.0,
-            risk_score=0.0,
-            reason=f"Error in detection: {str(e)}",
-            latency_ms=(time.time() - start_time) * 1000,
-            details={}
-        )
+    except Exception as exc:
+        print(f"Detection failed: {type(exc).__name__}")
+        raise HTTPException(status_code=503, detail="Detection engine temporarily unavailable")
 
 @app.get("/api/stats")
 async def get_statistics():

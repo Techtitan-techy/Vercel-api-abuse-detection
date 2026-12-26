@@ -136,7 +136,7 @@ function initParticles() {
 }
 
 // ── Detection Simulation ──────────────────────────────────────
-function simulateDetection(profile) {
+async function simulateDetection(profile) {
   const isAttack = Math.random() < profile.attackRate;
   const user = pick(USERS);
   const ip = isAttack
@@ -144,35 +144,50 @@ function simulateDetection(profile) {
     : pick(IPS);
   const ep = pick(ENDPOINTS);
   const method = pick(METHODS);
-  const latency = isAttack
-    ? randFloat(1, 8) // caught early
-    : randFloat(10, 48); // full pipeline
+  const body = isAttack
+    ? `${pick([
+        "SELECT * FROM users WHERE id=1 OR 1=1",
+        "<script>alert(1)</script>",
+        "DROP TABLE users",
+      ])}`
+    : "";
 
-  let action, layer, confidence, statusCode;
+  let action = "block";
+  let layer = "ml_ensemble";
+  let confidence = 0;
+  let statusCode = 503;
+  let latency = 0;
 
-  if (isAttack) {
-    const severity = Math.random();
-    if (severity > 0.6) {
-      action = "block";
-      layer = "rule_based";
-      confidence = randFloat(0.88, 0.99);
-      statusCode = 503;
-    } else if (severity > 0.3) {
-      action = "block";
-      layer = "ml_ensemble";
-      confidence = randFloat(0.75, 0.95);
-      statusCode = 403;
-    } else {
-      action = "rate_limit";
-      layer = "statistical";
-      confidence = randFloat(0.65, 0.85);
-      statusCode = 429;
-    }
-  } else {
-    action = "allow";
-    layer = "ml_ensemble";
-    confidence = randFloat(0.05, 0.3);
-    statusCode = 200;
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    const response = await fetch("/api/detect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_id: user,
+        ip,
+        endpoint: ep,
+        method,
+        status_code: isAttack ? 400 : 200,
+        user_agent: isAttack ? "curl/8.0" : "Mozilla/5.0",
+        body,
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (!response.ok) throw new Error(`Detection API returned ${response.status}`);
+    const data = await response.json();
+    action = data.action;
+    confidence = data.confidence;
+    latency = data.latency_ms;
+    layer = data.details?.layer || "ml_ensemble";
+    statusCode =
+      action === "allow" ? 200 : action === "rate_limit" ? 429 : 403;
+  } catch (error) {
+    console.error("Detection request failed:", error);
+    latency = 5000;
+    confidence = 1;
   }
 
   return {
@@ -334,7 +349,7 @@ function updateNavStatus(mode) {
 // ── Main Simulation Step ──────────────────────────────────────
 async function runStep() {
   const profile = PROFILES[state.mode];
-  const result = simulateDetection(profile);
+  const result = await simulateDetection(profile);
 
   state.totalRequests++;
   state.lastSecondCount++;
@@ -710,37 +725,36 @@ function parseCSV(text) {
 }
 
 // ── Run Detection on a Row ────────────────────────────────
-function detectRow(row) {
+async function detectRow(row) {
   const isAttack = row.is_attack === 1;
-  const latency = isAttack ? randFloat(1, 12) : randFloat(15, 48);
-  let action, layer, confidence;
+  let action = "block";
+  let layer = "ml_ensemble";
+  let confidence = 1;
+  let latency = 5000;
 
-  if (isAttack) {
-    const r = Math.random();
-    if (r > 0.6) {
-      action = "block";
-      layer = "rule_based";
-      confidence = randFloat(0.85, 0.99);
-    } else if (r > 0.3) {
-      action = "block";
-      layer = "ml_ensemble";
-      confidence = randFloat(0.72, 0.95);
-    } else {
-      action = "rate_limit";
-      layer = "statistical";
-      confidence = randFloat(0.62, 0.85);
-    }
-  } else {
-    // Rare false positive (~3%)
-    if (Math.random() < 0.03) {
-      action = "block";
-      layer = "rule_based";
-      confidence = randFloat(0.51, 0.65);
-    } else {
-      action = "allow";
-      layer = "ml_ensemble";
-      confidence = randFloat(0.04, 0.28);
-    }
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    const response = await fetch("/api/detect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...row,
+        status_code: isAttack ? 400 : 200,
+        body: isAttack ? "SELECT * FROM users WHERE id=1 OR 1=1" : "",
+        user_agent: isAttack ? "curl/8.0" : "Mozilla/5.0",
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (!response.ok) throw new Error(`Detection API returned ${response.status}`);
+    const data = await response.json();
+    action = data.action;
+    confidence = data.confidence;
+    latency = data.latency_ms;
+    layer = data.details?.layer || "ml_ensemble";
+  } catch (error) {
+    console.error("Dataset detection request failed:", error);
   }
 
   // Determine outcome
@@ -796,7 +810,7 @@ async function processNextRow(fast = false) {
   }
 
   const row = ds.rows[ds.cursor];
-  const result = detectRow(row);
+  const result = await detectRow(row);
   ds.results.push(result);
 
   // Update pipeline animation (only if not ultra-fast)

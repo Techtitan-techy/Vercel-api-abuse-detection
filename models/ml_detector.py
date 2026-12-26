@@ -5,9 +5,21 @@ try:
     TORCH_AVAILABLE = True
 except ImportError:
     TORCH_AVAILABLE = False
-    # Define a dummy nn.Module for class inheritance if torch isn't present
+    # Lightweight dummy classes keep the serverless XGBoost-only build importable.
     class nn:
         class Module: pass
+        class LSTM:
+            def __init__(self, *args, **kwargs): pass
+        class Linear:
+            def __init__(self, *args, **kwargs): pass
+        class Sigmoid:
+            def __init__(self, *args, **kwargs): pass
+        class Sequential:
+            def __init__(self, *args, **kwargs): pass
+        class ReLU:
+            def __init__(self, *args, **kwargs): pass
+        class Dropout:
+            def __init__(self, *args, **kwargs): pass
 
 from typing import Dict, Optional
 import config
