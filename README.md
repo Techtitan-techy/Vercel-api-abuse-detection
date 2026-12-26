@@ -4,8 +4,7 @@
 
 1. Import this directory as a Vercel project.
 2. Set `ENVIRONMENT=production`.
-3. Set `REDIS_URL` to a persistent Redis-compatible service (recommended for production behavior).
-4. Optionally set `CORS_ORIGINS` to the comma-separated deployed origins.
-5. Deploy normally; Vercel will serve the dashboard from `public/` and the API from `api/index.py`.
+3. Optionally set `CORS_ORIGINS` to the comma-separated origins that may call the API.
+4. Deploy normally; Vercel serves the dashboard from `public/` and the demo API from `api/index.py`.
 
-Without `REDIS_URL`, the app uses isolated in-memory fake Redis state, which is suitable for preview and local use but not reliable multi-instance rate limiting.
+The API uses lightweight demo heuristics and keeps counters in per-instance memory. It does not load the trained models or provide durable, cross-instance rate limiting; counters may reset between serverless invocations.

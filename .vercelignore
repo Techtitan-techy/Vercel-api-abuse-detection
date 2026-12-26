@@ -4,6 +4,9 @@ docs/
 scripts/
 images/
 dashboard/
+features/
+models/
+utils/
 *.png
 evaluation_results*.json
 models/trained/*.pth
